@@ -1,0 +1,49 @@
+name: Android KVM smoke test
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  emulator:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Require actual KVM access
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Boot Android and check the Play Store screen
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis_playstore
+          arch: x86_64
+          disable-linux-hw-accel: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -no-metrics
+          pre-emulator-launch-script: date +%s > .android-boot-start
+          script: |
+            mkdir -p android-smoke
+            echo "Seconds from pre-launch to boot ready: $(($(date +%s)-$(cat .android-boot-start)))" | tee android-smoke/boot-seconds.txt
+            "$ANDROID_HOME/emulator/emulator" -accel-check > android-smoke/acceleration.txt
+            cat android-smoke/acceleration.txt
+            test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+            adb shell pm path com.android.vending
+            adb shell input keyevent 82
+            adb shell am start -S -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.android.vending > android-smoke/play-store-start.txt
+            cat android-smoke/play-store-start.txt
+            grep -q '^Status: ok' android-smoke/play-store-start.txt
+            sleep 3
+            adb exec-out screencap -p > android-smoke/play-store.png
+            file android-smoke/play-store.png | grep 'PNG image data'
+      - name: Preserve anonymous test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-smoke
+          path: android-smoke/
+          retention-days: 1
+          if-no-files-found: warn
