@@ -1,0 +1,47 @@
+name: Android emulator profile
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/android-profile-check.yml
+permissions: {}
+jobs:
+  profile:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require KVM
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Read stock properties on a fresh unsigned-in emulator
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis_playstore
+          arch: x86_64
+          disable-linux-hw-accel: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -no-metrics
+          script: |
+            mkdir -p profile
+            for key in ro.product.manufacturer ro.product.brand ro.product.model ro.product.device ro.build.version.release ro.build.version.sdk ro.serialno gsm.sim.state gsm.operator.alpha; do printf '%s=' "$key"; adb shell getprop "$key" | tr -d '\r'; done > profile/geraeteprofil.txt
+            adb get-serialno | sed 's/^/adb.device=/' >> profile/geraeteprofil.txt
+            adb shell dumpsys account | sed -nE 's/^[[:space:]]*Accounts: ([0-9]+).*$/accounts.count=\1/p' >> profile/geraeteprofil.txt
+            cat profile/geraeteprofil.txt
+            adb shell input keyevent 82
+            adb shell am start -W -a android.settings.DEVICE_INFO_SETTINGS
+            sleep 3
+            adb exec-out screencap -p > profile/ueber-das-telefon.png
+            adb shell uiautomator dump /sdcard/emulator-profile.xml
+            adb pull /sdcard/emulator-profile.xml profile/emulator-profile.xml
+      - name: Save synthetic test profile
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: stock-android-profile
+          path: profile/
+          retention-days: 1
+          if-no-files-found: warn
